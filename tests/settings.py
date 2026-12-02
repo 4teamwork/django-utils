@@ -1,7 +1,10 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 from configurations import Configuration
+from sentry_sdk.envelope import Envelope
+from sentry_sdk.transport import Transport
 
 from django_utils.settings.logging import LogMixin
 from django_utils.settings.sentry import SentryMixin
@@ -38,5 +41,15 @@ class Base(Configuration):
     IANUS_DELETE_HOOK_API_TOKEN = "test-token"
 
 
+class OfflineTransport(Transport):
+    def capture_envelope(self, envelope: Envelope) -> None:
+        self.last_event = envelope.get_event()
+
+
 class Testing(LogMixin, SentryMixin, Base):
-    SENTRY_DSN = None
+    SENTRY_DSN = "https://public@example.invalid/1"
+    SENTRY_TAGS = {"product": "test"}
+
+    @classmethod
+    def make_sentry_init_kwargs(cls) -> dict[str, Any]:
+        return {**super().make_sentry_init_kwargs(), "transport": OfflineTransport}

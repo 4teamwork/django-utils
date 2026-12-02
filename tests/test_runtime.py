@@ -1,5 +1,4 @@
-from unittest.mock import patch
-
+import sentry_sdk
 from django.apps import apps
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -11,7 +10,7 @@ from sentry_sdk.integrations.django import DjangoIntegration
 
 from django_utils.serializer.fields.protected_image_field import ProtectedImageField
 from tests.models import Attachment
-from tests.settings import Testing
+from tests.settings import OfflineTransport
 
 
 class AttachmentSerializer(serializers.ModelSerializer):
@@ -30,23 +29,23 @@ class ConfigurationTests(SimpleTestCase):
         self.assertEqual(settings.LOGGING["loggers"]["django"]["level"], "WARNING")
 
     def test_sentry_setup(self) -> None:
-        with patch("sentry_sdk.init") as init, patch("sentry_sdk.set_tag") as set_tag:
-            Testing.post_setup()
-            init.assert_not_called()
-            with patch.object(Testing, "SENTRY_DSN", "test-dsn"), patch.object(Testing, "SENTRY_TAGS", {"product": "test"}):
-                Testing.post_setup()
-            self.assertEqual(init.call_args.kwargs["dsn"], "test-dsn")
-            self.assertIsInstance(init.call_args.kwargs["integrations"][0], DjangoIntegration)
-            set_tag.assert_called_once_with("product", "test")
+        client = sentry_sdk.get_client()
+        self.assertIsInstance(client.get_integration(DjangoIntegration), DjangoIntegration)
+        self.assertIsInstance(client.transport, OfflineTransport)
+        sentry_sdk.capture_message("Django startup completed")
+        self.assertEqual(client.transport.last_event["message"], "Django startup completed")
+        self.assertEqual(client.transport.last_event["tags"]["product"], "test")
 
 
 class RuntimeTests(TestCase):
-    def test_session_authentication_distinguishes_anonymous_and_forbidden(self) -> None:
+    def test_session_authentication_on_staff_view(self) -> None:
         response = self.client.get("/staff/")
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response["WWW-Authenticate"], "Session")
         self.client.force_login(get_user_model().objects.create_user("member"))
         self.assertEqual(self.client.get("/staff/").status_code, 403)
+        self.client.force_login(get_user_model().objects.create_user("staff", is_staff=True))
+        self.assertEqual(self.client.get("/staff/").status_code, 204)
 
     def test_protected_file_round_trip(self) -> None:
         attachment = Attachment.objects.create(file=ContentFile(b"file contents", name="example.txt"))
@@ -67,6 +66,8 @@ class RuntimeTests(TestCase):
         delete = "/api/auth/delete_user/delete/"
 
         self.assertEqual(self.client.post(delete, data).status_code, 401)
+        self.assertEqual(self.client.post(delete, data, HTTP_AUTHORIZATION="Token wrong").status_code, 401)
+        self.assertTrue(get_user_model().objects.filter(pk=user.pk).exists())
         self.assertEqual(self.client.post(inquire, data, **token).status_code, 204)
         self.assertTrue(get_user_model().objects.filter(pk=user.pk).exists())
         self.assertEqual(self.client.post(delete, data, **token).status_code, 204)

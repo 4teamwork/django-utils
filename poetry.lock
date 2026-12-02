@@ -1404,4 +1404,4 @@ towncrier = ">=19.9.0"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12, <4"
-content-hash = "58f1cfa18937a7513077adcab2f1f5971274d5a3424b67f42ad1543e3b146b15"
+content-hash = "552e270a5de7e968210e3ce94fda9f18fca571c431a89549588cbace3d5265b4"
